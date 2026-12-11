@@ -194,6 +194,8 @@
             <div class="filter-search"><span>⌕</span><input id="collectionSearch" type="search" placeholder="Pesquisar título, série, marca..." /></div>
             <select id="categoryFilter"><option value="all">Todas as categorias</option></select>
             <select id="conditionFilter"><option value="all">Todos os estados</option><option>Novo/Selado</option><option>Como novo</option><option>Muito bom</option><option>Bom</option><option>Razoável</option></select>
+            <select id="inventoryStatus" aria-label="Estado na coleção"><option value="owned">Na coleção</option><option value="loaned">Emprestados</option><option value="sold">Vendidos / trocados</option><option value="wishlist">Wishlist</option></select>
+            <select id="inventorySort" aria-label="Ordenar itens"><option value="recent">Mais recentes</option><option value="title">Título A–Z</option><option value="value">Maior valor total</option></select>
             <span class="result-count" id="resultCount"></span>
           </div>
           <div class="collection-grid" id="collectionGrid"></div>
@@ -248,7 +250,10 @@
             <label>Preço pago (€)<input id="paid" required type="number" min="0" step="0.01" value="0" /></label>
             <label>Valor atual (€)<input id="value" required type="number" min="0" step="0.01" value="0" /></label>
             <label class="full">Imagem / capa <span class="optional">(URL opcional)</span><input id="cover" type="url" maxlength="2000" placeholder="https://..." /></label>
-            <label class="full">Notas<textarea id="notes" rows="3" maxlength="4000" placeholder="Edição, variante, assinatura, localização, observações..."></textarea></label>
+            <label>Data de aquisição<input id="createdAt" type="date" /></label>
+            <label class="full">Notas<textarea id="notes" rows="3" maxlength="4000" placeholder="Observações sobre o item"></textarea></label>
+            <details class="full"><summary>Detalhes da coleção e empréstimo</summary><div id="itemDetails" class="form-grid"></div></details>
+            <details class="full"><summary>Histórico de avaliações (por unidade)</summary><ul id="valuationHistory" aria-live="polite"></ul></details>
           </div>
           <div class="form-actions"><button type="button" class="ghost-button" id="cancelButton">Cancelar</button><button type="submit" class="primary-button">Guardar item</button></div>
         </form>
@@ -283,7 +288,7 @@
 
     <div class="toast" id="toast" role="status"></div>
     <script src="config.js"></script>
-    <script src="app.js?v=2.0"></script>
+    <script src="app.js?v=2.1"></script>
     <script>
       if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('./service-worker.js'));
     </script>

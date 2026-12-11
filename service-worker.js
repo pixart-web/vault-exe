@@ -1,6 +1,6 @@
-const CACHE = 'vault-online-v7-multicollection';
+const CACHE = 'vault-online-v8-inventory';
 const APP_SHELL = [
-  './', './index.html', './styles.css', './retro.css', './landing.css', './config.js', './app.js',
+  './', './index.html', './styles.css', './retro.css', './landing.css', './config.js', './app.js?v=2.1',
   './manifest.webmanifest', './assets/vault-icon.svg'
 ];
 
@@ -16,6 +16,7 @@ self.addEventListener('activate', event => {
 
 self.addEventListener('fetch', event => {
   if (event.request.method !== 'GET') return;
+  if (new URL(event.request.url).pathname.startsWith('/api/')) return;
   event.respondWith(
     caches.match(event.request).then(cached => cached || fetch(event.request).then(response => {
       if (response.ok && new URL(event.request.url).origin === self.location.origin) {

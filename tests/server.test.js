@@ -1,5 +1,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const testData = fs.mkdtempSync(path.join(os.tmpdir(), 'vault-test-'));
+process.env.DATA_DIR = testData;
 const { app, db } = require('../server');
 
 let server;
@@ -16,6 +21,7 @@ test.before(async () => {
 test.after(async () => {
   await new Promise(resolve => server.close(resolve));
   db.close();
+  fs.rmSync(testData, { recursive: true });
 });
 
 async function request(path, options = {}) {
@@ -41,11 +47,11 @@ test('registration creates the built-in collection categories', async () => {
   const list = await request('/api/categories');
   assert.equal(list.response.status, 200);
   categories = list.body.categories;
-  assert.deepEqual(categories.map(category => category.systemKey), ['games','comics','cards','pops','figures']);
+  assert.deepEqual(categories.map(category => category.systemKey), ['games','comics','cards','pops','figures','lego','books','vinyl','movies','coins','stamps','boardgames','models']);
 });
 
 test('creates custom categories and multi-collection items', async () => {
-  const createdCategory = await request('/api/categories', { method: 'POST', body: JSON.stringify({ name: 'LEGO', icon: '🧱', color: '#ffcc00' }) });
+  const createdCategory = await request('/api/categories', { method: 'POST', body: JSON.stringify({ name: 'Postais', icon: '🧱', color: '#ffcc00' }) });
   assert.equal(createdCategory.response.status, 201);
   const cardCategory = categories.find(category => category.systemKey === 'cards');
   const createdItem = await request('/api/items', { method: 'POST', body: JSON.stringify({ categoryId: cardCategory.id, title: 'Charizard', series: 'Base Set', reference: '4/102', condition: 'Muito bom', quantity: 1, paid: 40, value: 250, status: 'owned' }) });
@@ -65,4 +71,23 @@ test('legacy Android game sync is mirrored into the v2 item model', async () => 
   const mirrored = list.body.items.find(item => item.id === id);
   assert.equal(mirrored.platform, 'Sega Mega Drive');
   assert.equal(categories.find(category => category.id === mirrored.categoryId).systemKey, 'games');
+});
+
+test('valuation history records changed amounts and survives retry without duplicates', async () => {
+  const categoryId = categories.find(category => category.systemKey === 'lego').id;
+  const create = await request('/api/items', {method:'POST',body:JSON.stringify({
+    categoryId,title:'Set de teste',value:30,metadata:{pieces:'250',valueSource:'Recibo'}
+  })});
+  assert.equal(create.response.status,201);
+  const item = create.body.item;
+  const patch = { ...item, value:45, metadata:{...item.metadata,valueSource:'Venda comparável'} };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const sync = await request('/api/sync',{method:'POST',body:JSON.stringify({items:[patch]})});
+    assert.equal(sync.response.status,200);
+  }
+  const url = '/api/items/' + item.id + '/valuations';
+  const history = await request(url);
+  assert.deepEqual(history.body.valuations.map(({value,source})=>[value,source]),[[45,'Venda comparável'],[30,'Recibo']]);
+  const guest = await request(url,{headers:{authorization:''}});
+  assert.equal(guest.response.status,401);
 });

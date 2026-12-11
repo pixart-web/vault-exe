@@ -20,7 +20,15 @@ const DEFAULT_CATEGORIES = [
   { systemKey: 'comics', name: 'Banda desenhada', icon: '📖', color: '#ffe45e' },
   { systemKey: 'cards', name: 'Cartas', icon: '🃏', color: '#ff6b9d' },
   { systemKey: 'pops', name: 'Funko Pop!', icon: '🤖', color: '#9b87f5' },
-  { systemKey: 'figures', name: 'Figuras', icon: '🦸', color: '#ff8a5b' }
+  { systemKey: 'figures', name: 'Figuras', icon: '🦸', color: '#ff8a5b' },
+  {systemKey:'lego',name:'LEGO',icon:'◇',color:'#5df2c2'},
+  {systemKey:'books',name:'Livros',icon:'◇',color:'#5df2c2'},
+  {systemKey:'vinyl',name:'Discos e música',icon:'◇',color:'#5df2c2'},
+  {systemKey:'movies',name:'Filmes e séries',icon:'◇',color:'#5df2c2'},
+  {systemKey:'coins',name:'Moedas e notas',icon:'◇',color:'#5df2c2'},
+  {systemKey:'stamps',name:'Selos',icon:'◇',color:'#5df2c2'},
+  {systemKey:'boardgames',name:'Jogos de tabuleiro',icon:'◇',color:'#5df2c2'},
+  {systemKey:'models',name:'Miniaturas e modelismo',icon:'◇',color:'#5df2c2'}
 ];
 
 db.exec(`
@@ -34,6 +42,26 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS items_user_category_idx ON items(user_id,category_id);
   CREATE INDEX IF NOT EXISTS items_user_status_idx ON items(user_id,status);
   CREATE INDEX IF NOT EXISTS items_user_updated_idx ON items(user_id,updated_at DESC);
+  CREATE TABLE IF NOT EXISTS item_valuations (
+    id INTEGER PRIMARY KEY,
+    item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    value REAL NOT NULL CHECK(value >= 0),
+    source TEXT NOT NULL,
+    recorded_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS item_valuations_item_idx ON item_valuations(item_id,id DESC);
+  CREATE TRIGGER IF NOT EXISTS item_valuation_insert AFTER INSERT ON items
+  WHEN NEW.value > 0 AND NEW.status = 'owned'
+  BEGIN
+    INSERT INTO item_valuations(item_id,value,source,recorded_at)
+    VALUES(NEW.id,NEW.value,COALESCE(NULLIF(json_extract(CASE WHEN json_valid(NEW.metadata_json) THEN NEW.metadata_json ELSE '{}' END,'$.valueSource'),''),'Manual'),strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+  END;
+  CREATE TRIGGER IF NOT EXISTS item_valuation_update AFTER UPDATE ON items
+  WHEN NEW.status = 'owned' AND (OLD.value <> NEW.value OR (OLD.status <> NEW.status AND NEW.value > 0))
+  BEGIN
+    INSERT INTO item_valuations(item_id,value,source,recorded_at)
+    VALUES(NEW.id,NEW.value,COALESCE(NULLIF(json_extract(CASE WHEN json_valid(NEW.metadata_json) THEN NEW.metadata_json ELSE '{}' END,'$.valueSource'),''),'Manual'),strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+  END;
 `);
 
 function ensureCategories(userId) {
@@ -70,22 +98,31 @@ const safeDate=value=>{const date=new Date(value||Date.now());return Number.isNa
 const publicUser=user=>({id:user.id,name:user.name,email:user.email});
 const createToken=user=>jwt.sign({sub:user.id,email:user.email},JWT_SECRET,{expiresIn:'30d',issuer:'vault-exe'});
 const toCategory=row=>({id:row.id,systemKey:row.system_key,name:row.name,icon:row.icon,color:row.color,sortOrder:row.sort_order});
-const toItem=row=>({id:row.id,categoryId:row.category_id,title:row.title,subtitle:row.subtitle,brand:row.brand,series:row.series,reference:row.reference,platform:row.platform,condition:row.condition,completeness:row.completeness,region:row.region,language:row.language,barcode:row.barcode,quantity:row.quantity,paid:row.paid,value:row.value,currency:row.currency,cover:row.cover,notes:row.notes,status:row.status,metadata:JSON.parse(row.metadata_json||'{}'),createdAt:row.acquired_at.slice(0,10),updatedAt:row.updated_at});
+const toItem=row=>({id:row.id,categoryId:row.category_id,title:row.title,subtitle:row.subtitle,brand:row.brand,series:row.series,reference:row.reference,platform:row.platform,condition:row.condition,completeness:row.completeness,region:row.region,language:row.language,barcode:row.barcode,quantity:row.quantity,paid:row.paid,value:row.value,currency:row.currency,cover:row.cover,notes:row.notes,status:row.status,metadata:readMetadata(row.metadata_json),createdAt:row.acquired_at.slice(0,10),updatedAt:row.updated_at});
 const toGame=row=>({id:row.id,title:row.title,platform:row.platform,condition:row.condition,paid:row.paid,value:row.value,completeness:row.completeness,region:row.region,cover:row.cover,createdAt:row.acquired_at.slice(0,10),updatedAt:row.updated_at});
 function requireAuth(req,res,next){const token=req.headers.authorization?.replace(/^Bearer\s+/i,'');if(!token)return res.status(401).json({error:'Authentication required.'});try{req.auth=jwt.verify(token,JWT_SECRET);next();}catch{return res.status(401).json({error:'Your session is invalid or has expired.'});}}
 
+function readMetadata(raw) {
+  try { return JSON.parse(raw) || {}; } catch { return {}; }
+}
 function normalizeItem(input){
   const metadata=input.metadata&&typeof input.metadata==='object'&&!Array.isArray(input.metadata)?input.metadata:{};
-  return {id:clean(input.id||crypto.randomUUID(),80),categoryId:clean(input.categoryId,80),title:clean(input.title,240),subtitle:clean(input.subtitle,240),brand:clean(input.brand,120),series:clean(input.series,160),reference:clean(input.reference,100),platform:clean(input.platform,120),condition:clean(input.condition||'Muito bom',60),completeness:clean(input.completeness,80),region:clean(input.region,60),language:clean(input.language,60),barcode:clean(input.barcode,80),quantity:Math.max(1,Math.trunc(safeNumber(input.quantity||1,99999))),paid:safeNumber(input.paid),value:safeNumber(input.value),currency:clean(input.currency||'EUR',3).toUpperCase(),cover:clean(input.cover,2000),notes:clean(input.notes,4000),status:['owned','wishlist','sold'].includes(input.status)?input.status:'owned',metadata:JSON.stringify(metadata).slice(0,8000),acquiredAt:safeDate(input.createdAt||input.acquiredAt),updatedAt:safeDate(input.updatedAt||Date.now())};
+  return {id:clean(input.id||crypto.randomUUID(),80),categoryId:clean(input.categoryId,80),title:clean(input.title,240),subtitle:clean(input.subtitle,240),brand:clean(input.brand,120),series:clean(input.series,160),reference:clean(input.reference,100),platform:clean(input.platform,120),condition:clean(input.condition||'Muito bom',60),completeness:clean(input.completeness,80),region:clean(input.region,60),language:clean(input.language,60),barcode:clean(input.barcode,80),quantity:Math.max(1,Math.trunc(safeNumber(input.quantity||1,99999))),paid:safeNumber(input.paid),value:safeNumber(input.value),currency:clean(input.currency||'EUR',3).toUpperCase(),cover:clean(input.cover,2000),notes:clean(input.notes,4000),status:['owned','wishlist','sold'].includes(input.status)?input.status:'owned',metadata:JSON.stringify(metadata),acquiredAt:safeDate(input.createdAt||input.acquiredAt),updatedAt:safeDate(input.updatedAt||Date.now())};
 }
 function saveItem(userId,input){
   const item=normalizeItem(input);
   if(!item.title||!item.categoryId)throw Object.assign(new Error('Title and category are required.'),{status:400});
   const category=db.prepare('SELECT * FROM categories WHERE id=? AND user_id=?').get(item.categoryId,userId);
   if(!category)throw Object.assign(new Error('Category not found.'),{status:404});
-  const owner=db.prepare('SELECT user_id,updated_at FROM items WHERE id=?').get(item.id);
+  const owner=db.prepare('SELECT user_id,updated_at,metadata_json FROM items WHERE id=?').get(item.id);
   if(owner&&owner.user_id!==userId)item.id=crypto.randomUUID();
-  if(owner&&new Date(owner.updated_at)>new Date(item.updatedAt))return toItem(db.prepare('SELECT * FROM items WHERE id=?').get(item.id));
+  if (owner?.user_id === userId && new Date(owner.updated_at) > new Date(item.updatedAt)) {
+    return toItem(db.prepare('SELECT * FROM items WHERE id=? AND user_id=?').get(item.id,userId));
+  }
+  if (input.metadata === undefined && owner?.user_id === userId) item.metadata = JSON.stringify(readMetadata(owner.metadata_json));
+  if (Buffer.byteLength(item.metadata) > 8000) {
+    throw Object.assign(new Error('Os detalhes do item excedem o limite permitido.'), { status:400 });
+  }
   db.prepare(`INSERT INTO items (id,user_id,category_id,title,subtitle,brand,series,reference,platform,condition,completeness,region,language,barcode,quantity,paid,value,currency,cover,notes,status,metadata_json,acquired_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET category_id=excluded.category_id,title=excluded.title,subtitle=excluded.subtitle,brand=excluded.brand,series=excluded.series,reference=excluded.reference,platform=excluded.platform,condition=excluded.condition,completeness=excluded.completeness,region=excluded.region,language=excluded.language,barcode=excluded.barcode,quantity=excluded.quantity,paid=excluded.paid,value=excluded.value,currency=excluded.currency,cover=excluded.cover,notes=excluded.notes,status=excluded.status,metadata_json=excluded.metadata_json,acquired_at=excluded.acquired_at,updated_at=excluded.updated_at WHERE items.user_id=excluded.user_id`).run(item.id,userId,item.categoryId,item.title,item.subtitle,item.brand,item.series,item.reference,item.platform,item.condition,item.completeness,item.region,item.language,item.barcode,item.quantity,item.paid,item.value,item.currency,item.cover,item.notes,item.status,item.metadata,item.acquiredAt,item.updatedAt);
   if(category.system_key==='games')db.prepare(`INSERT INTO games (id,user_id,title,platform,condition,paid,value,completeness,region,cover,acquired_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,platform=excluded.platform,condition=excluded.condition,paid=excluded.paid,value=excluded.value,completeness=excluded.completeness,region=excluded.region,cover=excluded.cover,acquired_at=excluded.acquired_at,updated_at=excluded.updated_at WHERE games.user_id=excluded.user_id`).run(item.id,userId,item.title,item.platform,item.condition,item.paid,item.value,item.completeness,item.region,item.cover,item.acquiredAt,item.updatedAt);
   return toItem(db.prepare('SELECT * FROM items WHERE id=?').get(item.id));
@@ -103,6 +140,12 @@ app.patch('/api/categories/:id',requireAuth,(req,res,next)=>{try{const category=
 app.delete('/api/categories/:id',requireAuth,(req,res)=>{const category=db.prepare('SELECT * FROM categories WHERE id=? AND user_id=?').get(clean(req.params.id,80),req.auth.sub);if(!category)return res.status(404).json({error:'Category not found.'});if(category.system_key)return res.status(409).json({error:'Built-in categories cannot be removed.'});if(db.prepare('SELECT 1 FROM items WHERE category_id=? LIMIT 1').get(category.id))return res.status(409).json({error:'Move or remove the items in this category first.'});db.prepare('DELETE FROM categories WHERE id=?').run(category.id);res.status(204).end();});
 
 app.get('/api/items',requireAuth,(req,res)=>{const limit=Math.min(Math.max(Number(req.query.limit)||5000,1),5000);res.json({items:db.prepare('SELECT * FROM items WHERE user_id=? ORDER BY updated_at DESC LIMIT ?').all(req.auth.sub,limit).map(toItem)});});
+app.get('/api/items/:id/valuations',requireAuth,(req,res)=>{
+  const item = db.prepare('SELECT id FROM items WHERE id=? AND user_id=?').get(req.params.id,req.auth.sub);
+  if (!item) return res.status(404).json({error:'Item not found.'});
+  const valuations = db.prepare('SELECT value,source,recorded_at AS recordedAt FROM item_valuations WHERE item_id=? ORDER BY id DESC LIMIT 50').all(item.id);
+  res.json({valuations});
+});
 app.post('/api/items',requireAuth,(req,res,next)=>{try{res.status(201).json({item:saveItem(req.auth.sub,req.body||{})});}catch(error){next(error);}});
 app.post('/api/sync',requireAuth,(req,res,next)=>{const incoming=Array.isArray(req.body?.items)?req.body.items.slice(0,5000):[],deleted=Array.isArray(req.body?.deletedIds)?req.body.deletedIds.slice(0,5000).map(id=>clean(id,80)):[];db.exec('BEGIN');try{deleted.forEach(id=>{db.prepare('DELETE FROM games WHERE id=? AND user_id=?').run(id,req.auth.sub);db.prepare('DELETE FROM items WHERE id=? AND user_id=?').run(id,req.auth.sub);});incoming.filter(item=>!deleted.includes(item.id)).forEach(item=>saveItem(req.auth.sub,item));db.exec('COMMIT');}catch(error){db.exec('ROLLBACK');return next(error);}res.json({categories:db.prepare('SELECT * FROM categories WHERE user_id=? ORDER BY sort_order,name').all(req.auth.sub).map(toCategory),items:db.prepare('SELECT * FROM items WHERE user_id=? ORDER BY updated_at DESC').all(req.auth.sub).map(toItem)});});
 app.delete('/api/items/:id',requireAuth,(req,res)=>{const id=clean(req.params.id,80);db.prepare('DELETE FROM games WHERE id=? AND user_id=?').run(id,req.auth.sub);const result=db.prepare('DELETE FROM items WHERE id=? AND user_id=?').run(id,req.auth.sub);if(!result.changes)return res.status(404).json({error:'Item not found.'});res.status(204).end();});
